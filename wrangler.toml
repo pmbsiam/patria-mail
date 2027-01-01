@@ -3,7 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2026-12-31"
 
 [vars]
-CORS_ORIGINS = "https://account.patria.top,https://mail.patria.top"
+CORS_ORIGINS = "https://account.patriabd.top,https://mail.patriabd.top"
 MAIL_DOMAIN = "patriabd.top"
 
 [[d1_databases]]
