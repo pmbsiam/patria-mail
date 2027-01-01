@@ -19,7 +19,7 @@ async function auth(req,env) {
 export default {
  async fetch(req,env) {
   const u=new URL(req.url), origin=req.headers.get("Origin")||"";
-  const allowed=(env.CORS_ORIGINS||"https://account.patria.top,https://mail.patria.top").split(",").map(x=>x.trim());
+  const allowed=(env.CORS_ORIGINS||"https://account.patriabd.top,https://mail.patriabd.top").split(",").map(x=>x.trim());
   const headers={"Vary":"Origin","Access-Control-Allow-Methods":"GET,POST,OPTIONS","Access-Control-Allow-Headers":"Authorization,Content-Type","Access-Control-Max-Age":"600"};
   if(origin&&allowed.includes(origin))headers["Access-Control-Allow-Origin"]=origin;
   if(req.method==="OPTIONS")return new Response(null,{status:origin&&!allowed.includes(origin)?403:204,headers});
@@ -29,7 +29,7 @@ export default {
    if(u.pathname==="/api/register"&&req.method==="POST") {
     const b=await req.json(),name=norm(b.username),password=String(b.password||"");
     if(!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(name)||password.length<10||password.length>128)return json({error:"Invalid username or password"},400);
-    const email=name+"@"+(env.MAIL_DOMAIN||"patria.top"),salt=crypto.getRandomValues(new Uint8Array(16));
+    const email=name+"@"+(env.MAIL_DOMAIN||"patriabd.top"),salt=crypto.getRandomValues(new Uint8Array(16));
     try { await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),email,await passHash(password,salt),b64(salt),Date.now()).run(); }
     catch { return json({error:"Mailbox already exists"},409); }
     return json({email},201);
@@ -65,7 +65,7 @@ export default {
    if(u.pathname==="/api/send"&&req.method==="POST") {
     const b=await req.json(),to=norm(b.to),subject=String(b.subject||"").slice(0,998),text=String(b.text||"").slice(0,100000),html=String(b.html||"").slice(0,200000);
     if(!valid(to)||(!text&&!html))return json({error:"Valid recipient and body required"},400);
-    const domain=env.MAIL_DOMAIN||"patria.top";
+    const domain=env.MAIL_DOMAIN||"patriabd.top";
     if(to.endsWith("@"+domain)) {
      const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
      if(!rec)return json({error:"Patria mailbox not found"},404);
@@ -83,7 +83,7 @@ export default {
   } catch(err) { return json({error:"Request failed",detail:err instanceof Error?err.message:"Unknown error"},500); }
  },
  async email(message,env) {
-  const to=norm(message.to),domain=env.MAIL_DOMAIN||"patria.top";
+  const to=norm(message.to),domain=env.MAIL_DOMAIN||"patriabd.top";
   if(!to.endsWith("@"+domain)){message.setReject("Recipient domain not hosted here");return;}
   const user=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
   if(!user){message.setReject("Mailbox does not exist");return;}
