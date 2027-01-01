@@ -1,0 +1,6 @@
+name = "patria-mail-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-31"
+
+[vars]
+CORS_ORIGINS = "https://account.patria.top,https://mail.patria.top"
