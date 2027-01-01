@@ -1,7 +1,7 @@
 const enc = new TextEncoder();
 const json = (v, s=200) => new Response(JSON.stringify(v), {status:s, headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const norm = s => String(s || "").trim().toLowerCase();
-const valid = s => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(s);
+const valid = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function passHash(p,s) {
@@ -12,7 +12,7 @@ async function tokenHash(t) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(t)))).map(x=>x.toString(16).padStart(2,"0")).join("");
 }
 async function auth(req,env) {
-  const t=(req.headers.get("authorization")||"").replace(/^Bearer\\s+/i,"");
+  const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");
   if(!t)return null;
   return env.DB.prepare("SELECT users.id,users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>?").bind(await tokenHash(t),Date.now()).first();
 }
@@ -44,7 +44,7 @@ export default {
    const user=await auth(req,env);
    if(!user)return json({error:"Authentication required"},401);
    if(u.pathname==="/api/logout"&&req.method==="POST") {
-    const t=(req.headers.get("authorization")||"").replace(/^Bearer\\s+/i,"");
+    const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");
     await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await tokenHash(t)).run();
     return json({ok:true});
    }
@@ -70,7 +70,7 @@ export default {
      const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
      if(!rec)return json({error:"Patria mailbox not found"},404);
      const id=crypto.randomUUID(),now=Date.now(),key="mail/"+rec.id+"/"+id+".eml";
-     const raw="From: "+user.email+"\\r\\nTo: "+to+"\\r\\nSubject: "+subject+"\\r\\nContent-Type: text/plain; charset=utf-8\\r\\n\\r\\n"+(text||html);
+     const raw="From: "+user.email+"\r\nTo: "+to+"\r\nSubject: "+subject+"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+(text||html);
      await env.MAIL.put(key,raw);
      await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,to,subject,text.slice(0,180),key,now).run();
      await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(crypto.randomUUID(),user.id,"sent",user.email,to,subject,text.slice(0,180),key,now).run();
@@ -88,11 +88,11 @@ export default {
   const user=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
   if(!user){message.setReject("Mailbox does not exist");return;}
   const raw=await new Response(message.raw).arrayBuffer(),rawText=new TextDecoder().decode(raw);
-  const split=rawText.search(/\\r?\\n\\r?\\n/),head=split>=0?rawText.slice(0,split):rawText,body=split>=0?rawText.slice(split).replace(/^\\r?\\n\\r?\\n/,""):"";
-  const sm=head.match(/^subject:\\s*(.*(?:\\r?\\n[ \\t].*)*)/im);
-  const subject=(sm?.[1]||message.headers.get("subject")||"(no subject)").replace(/\\r?\\n[ \\t]+/g," ").trim();
+  const split=rawText.search(/\r?\n\r?\n/),head=split>=0?rawText.slice(0,split):rawText,body=split>=0?rawText.slice(split).replace(/^\r?\n\r?\n/,""):"";
+  const sm=head.match(/^subject:\s*(.*(?:\r?\n[ \t].*)*)/im);
+  const subject=(sm?.[1]||message.headers.get("subject")||"(no subject)").replace(/\r?\n[ \t]+/g," ").trim();
   const id=crypto.randomUUID(),key="mail/"+user.id+"/"+id+".eml",now=Date.now();
   await env.MAIL.put(key,raw);
-  await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,user.id,"inbox",norm(message.from),to,subject,body.replace(/\\s+/g," ").slice(0,180),key,now).run();
+  await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,user.id,"inbox",norm(message.from),to,subject,body.replace(/\s+/g," ").slice(0,180),key,now).run();
  }
 };
