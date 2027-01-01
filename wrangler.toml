@@ -1,4 +1,4 @@
-name = "patria-mail-api"
+name = "patria-mail"
 main = "src/index.ts"
 compatibility_date = "2026-12-31"
 
