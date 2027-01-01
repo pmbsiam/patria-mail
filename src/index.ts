@@ -54,7 +54,7 @@ export default {
     const rows=folder?await env.DB.prepare(sql).bind(user.id,folder).all():await env.DB.prepare(sql).bind(user.id).all();
     return json({messages:rows.results});
    }
-   const m=u.pathname.match(/^\\/api\\/messages\\/([0-9a-f-]+)$/i);
+   const m=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)$/i);
    if(m&&req.method==="GET") {
     const row=await env.DB.prepare("SELECT id,object_key FROM messages WHERE id=? AND owner_id=?").bind(m[1],user.id).first();
     if(!row)return json({error:"Message not found"},404);
