@@ -1,130 +1,23 @@
-interface Env {
-  BACKEND_ORIGIN?: string;
-  EDGE_SHARED_SECRET?: string;
-  CORS_ORIGINS?: string;
-}
-
-const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
-const HOP_BY_HOP = [
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-];
-
-function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
-  const output = new Headers(JSON_HEADERS);
-  new Headers(headers).forEach((value, key) => output.set(key, value));
-  return new Response(JSON.stringify(body), { status, headers: output });
-}
-
-function configuredOrigins(env: Env): Set<string> {
-  return new Set(
-    (env.CORS_ORIGINS || "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean)
-      .map((value) => {
-        try {
-          return new URL(value).origin;
-        } catch {
-          return "";
-        }
-      })
-      .filter(Boolean),
-  );
-}
-
-function corsHeaders(origin: string, allowed: Set<string>): Headers {
-  const headers = new Headers({
-    "Vary": "Origin",
-    "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Requested-With, X-CSRF-Token",
-    "Access-Control-Max-Age": "600",
-    "Access-Control-Allow-Credentials": "true",
-  });
-  if (origin && allowed.has(origin)) headers.set("Access-Control-Allow-Origin", origin);
-  return headers;
-}
-
+import PostalMime from "postal-mime";
+interface Env { DB: D1Database; MAIL: R2Bucket; EMAIL: { send(message: {from:string;to:string;subject:string;text?:string;html?:string}): Promise<{messageId:string}> }; MAIL_DOMAIN?:string; CORS_ORIGINS?:string }
+interface MailEvent { from:string; to:string; headers:Headers; raw:ReadableStream; setReject(reason:string):void }
+const enc=new TextEncoder(); const json=(x:unknown,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}}); const norm=(s:string)=>s.trim().toLowerCase(); const valid=(s:string)=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+const b64=(b:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(b))); const unb64=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function hashPass(p:string,s:Uint8Array){const k=await crypto.subtle.importKey("raw",enc.encode(p),"PBKDF2",false,["deriveBits"]);return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:s,iterations:210000,hash:"SHA-256"},k,256));}
+async function hashToken(t:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(t)))).map(x=>x.toString(16).padStart(2,"0")).join("");}
+async function getUser(r:Request,e:Env){const t=r.headers.get("authorization")?.replace(/^Bearer\s+/i,"")||"";if(!t)return null;return await e.DB.prepare("SELECT users.id,users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>?").bind(await hashToken(t),Date.now()).first<{id:string,email:string}>();}
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const requestUrl = new URL(request.url);
-    const origin = request.headers.get("Origin") || "";
-    const allowedOrigins = configuredOrigins(env);
-    const cors = corsHeaders(origin, allowedOrigins);
-
-    if (request.method === "OPTIONS") {
-      if (origin && !allowedOrigins.has(origin)) {
-        return json({ error: "Origin not allowed." }, 403, cors);
-      }
-      return new Response(null, { status: 204, headers: cors });
-    }
-
-    // Browsers must use one of the explicitly configured front-end origins.
-    // Requests without an Origin header remain usable by server-side clients.
-    if (origin && !allowedOrigins.has(origin)) {
-      return json({ error: "Origin not allowed." }, 403, cors);
-    }
-
-    if (requestUrl.pathname === "/health" || requestUrl.pathname === "/health/") {
-      return json({
-        service: "patria-mail-api-gateway",
-        status: "ok",
-        backendConfigured: Boolean(env.BACKEND_ORIGIN),
-        secretConfigured: Boolean(env.EDGE_SHARED_SECRET),
-      }, 200, cors);
-    }
-
-    if (!env.BACKEND_ORIGIN || !env.EDGE_SHARED_SECRET) {
-      return json({ error: "Patria API gateway is not configured." }, 503, cors);
-    }
-
-    let backend: URL;
-    try {
-      backend = new URL(env.BACKEND_ORIGIN);
-      if (backend.protocol !== "https:" || backend.username || backend.password) {
-        return json({ error: "BACKEND_ORIGIN must be a valid HTTPS origin." }, 500, cors);
-      }
-      if (backend.pathname !== "/" || backend.search || backend.hash) {
-        return json({ error: "BACKEND_ORIGIN must contain only scheme and host." }, 500, cors);
-      }
-    } catch {
-      return json({ error: "BACKEND_ORIGIN is invalid." }, 500, cors);
-    }
-
-    const target = new URL(requestUrl.pathname + requestUrl.search, backend);
-    const headers = new Headers(request.headers);
-    for (const name of HOP_BY_HOP) headers.delete(name);
-    headers.delete("host");
-    headers.delete("cf-connecting-ip");
-    headers.set("X-Patria-Edge-Secret", env.EDGE_SHARED_SECRET);
-    headers.set("X-Forwarded-Host", requestUrl.host);
-    headers.set("X-Forwarded-Proto", requestUrl.protocol.replace(":", ""));
-
-    try {
-      const upstream = await fetch(target, {
-        method: request.method,
-        headers,
-        body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
-        redirect: "manual",
-        signal: AbortSignal.timeout(25_000),
-      });
-
-      const responseHeaders = new Headers(upstream.headers);
-      for (const name of HOP_BY_HOP) responseHeaders.delete(name);
-      cors.forEach((value, key) => responseHeaders.set(key, value));
-      return new Response(upstream.body, {
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers: responseHeaders,
-      });
-    } catch {
-      return json({ error: "Patria backend is unavailable or timed out." }, 502, cors);
-    }
-  },
+async fetch(r:Request,e:Env){const u=new URL(r.url);const origin=r.headers.get("Origin")||"";const allow=(e.CORS_ORIGINS||"https://account.patria.top,https://mail.patria.top").split(",").map(x=>x.trim());const h=new Headers({"Vary":"Origin","Access-Control-Allow-Methods":"GET,POST,OPTIONS","Access-Control-Allow-Headers":"Authorization,Content-Type","Access-Control-Max-Age":"600"});if(origin&&allow.includes(origin))h.set("Access-Control-Allow-Origin",origin);if(r.method==="OPTIONS")return new Response(null,{status:origin&&!allow.includes(origin)?403:204,headers:h});if(origin&&!allow.includes(origin))return json({error:"Origin not allowed"},403);
+try {
+if(u.pathname==="/health")return json({service:"patria-mail",status:"ok"});
+if(u.pathname==="/api/register"&&r.method==="POST"){const b=await r.json() as {username?:string,password?:string};const name=norm(b.username||"");const pass=b.password||"";if(!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(name)||pass.length<10||pass.length>128)return json({error:"Invalid username or password"},400);const email=name+"@"+(e.MAIL_DOMAIN||"patria.top");const salt=crypto.getRandomValues(new Uint8Array(16));try{await e.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),email,await hashPass(pass,salt),b64(salt),Date.now()).run()}catch{return json({error:"Mailbox already exists"},409)}return json({email},201)}
+if(u.pathname==="/api/login"&&r.method==="POST"){const b=await r.json() as {email?:string,password?:string};const row=await e.DB.prepare("SELECT id,email,password_hash,password_salt FROM users WHERE email=?").bind(norm(b.email||"")).first<{id:string,email:string,password_hash:string,password_salt:string}>();if(!row||await hashPass(b.password||"",unb64(row.password_salt))!==row.password_hash)return json({error:"Invalid email or password"},401);const token=b64(crypto.getRandomValues(new Uint8Array(32)));await e.DB.prepare("INSERT INTO sessions(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),row.id,await hashToken(token),Date.now()+2592000000,Date.now()).run();return json({token,email:row.email})}
+const user=await getUser(r,e);if(!user)return json({error:"Authentication required"},401);
+if(u.pathname==="/api/logout"&&r.method==="POST"){const t=r.headers.get("authorization")?.replace(/^Bearer\s+/i,"")||"";await e.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hashToken(t)).run();return json({ok:true})}
+if(u.pathname==="/api/messages"&&r.method==="GET"){const rows=await e.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read FROM messages WHERE owner_id=? ORDER BY received_at DESC LIMIT 100").bind(user.id).all();return json({messages:rows.results})}
+const m=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)$/i);if(m&&r.method==="GET"){const row=await e.DB.prepare("SELECT id,object_key FROM messages WHERE id=? AND owner_id=?").bind(m[1],user.id).first<{id:string,object_key:string}>();if(!row)return json({error:"Message not found"},404);const obj=await e.MAIL.get(row.object_key);if(!obj)return json({error:"Message content unavailable"},404);await e.DB.prepare("UPDATE messages SET is_read=1 WHERE id=?").bind(row.id).run();return new Response(obj.body,{headers:{"content-type":"message/rfc822","content-disposition":"attachment; filename=message.eml"}})}
+if(u.pathname==="/api/send"&&r.method==="POST"){const b=await r.json() as {to?:string,subject?:string,text?:string,html?:string};const to=norm(b.to||""),subject=(b.subject||"").slice(0,998),text=(b.text||"").slice(0,100000),html=(b.html||"").slice(0,200000);if(!valid(to)||(!text&&!html))return json({error:"Valid recipient and body required"},400);const domain=e.MAIL_DOMAIN||"patria.top";if(to.endsWith("@"+domain)){const rec=await e.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first<{id:string}>();if(!rec)return json({error:"Patria mailbox not found"},404);const id=crypto.randomUUID(),now=Date.now(),key="mail/"+rec.id+"/"+id+".eml";const raw="From: "+user.email+"\r\nTo: "+to+"\r\nSubject: "+subject+"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+(text||html);await e.MAIL.put(key,raw);await e.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,to,subject,text.slice(0,180),key,now).run();await e.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(crypto.randomUUID(),user.id,"sent",user.email,to,subject,text.slice(0,180),key,now).run();return json({ok:true,delivery:"internal",messageId:id})}const sent=await e.EMAIL.send({from:user.email,to,subject,text:text||undefined,html:html||undefined});return json({ok:true,delivery:"cloudflare-email-service",messageId:sent.messageId})}
+return json({error:"Not found"},404)
+}catch(err){return json({error:"Request failed",detail:err instanceof Error?err.message:"Unknown error"},500)}}
+async email(message:MailEvent,e:Env){const to=norm(message.to),domain=e.MAIL_DOMAIN||"patria.top";if(!to.endsWith("@"+domain)){message.setReject("Recipient domain not hosted here");return}const user=await e.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first<{id:string}>();if(!user){message.setReject("Mailbox does not exist");return}const raw=await new Response(message.raw).arrayBuffer();const parsed=await PostalMime.parse(raw);const id=crypto.randomUUID(),key="mail/"+user.id+"/"+id+".eml",now=Date.now();await e.MAIL.put(key,raw);const subject=parsed.subject||message.headers.get("subject")||"(no subject)",preview=(parsed.text||"").replace(/\s+/g," ").slice(0,180);await e.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,user.id,"inbox",norm(message.from),to,subject,preview,key,now).run()}
 };
