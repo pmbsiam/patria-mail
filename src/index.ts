@@ -73,10 +73,16 @@ export default {
      const raw="From: "+user.email+"\r\nTo: "+to+"\r\nSubject: "+subject+"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+(text||html);
      await env.MAIL.put(key,raw);
      await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,to,subject,text.slice(0,180),key,now).run();
-     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(crypto.randomUUID(),user.id,"sent",user.email,to,subject,text.slice(0,180),key,now).run();
+     const sentId=crypto.randomUUID(),sentKey="mail/"+user.id+"/"+sentId+".eml";
+     await env.MAIL.put(sentKey,raw);
+     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(sentId,user.id,"sent",user.email,to,subject,text.slice(0,180),sentKey,now).run();
      return json({ok:true,delivery:"internal",messageId:id});
     }
     const sent=await env.EMAIL.send({from:user.email,to,subject,text:text||undefined,html:html||undefined});
+    const sentId=crypto.randomUUID(),now=Date.now(),sentKey="mail/"+user.id+"/"+sentId+".eml";
+    const raw="From: "+user.email+"\\r\\nTo: "+to+"\\r\\nSubject: "+subject+"\\r\\nContent-Type: text/plain; charset=utf-8\\r\\n\\r\\n"+(text||html);
+    await env.MAIL.put(sentKey,raw);
+    await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(sentId,user.id,"sent",user.email,to,subject,text.slice(0,180),sentKey,now).run();
     return json({ok:true,delivery:"cloudflare-email-service",messageId:sent.messageId});
    }
    return json({error:"Not found"},404);
