@@ -34,7 +34,7 @@ export default {
     try { await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),email,await passHash(password,salt),b64(salt),Date.now()).run(); }
     catch (err) {
      const detail = err instanceof Error ? err.message : String(err);
-     if (/unique constraint failed:\\s*users\\.email/i.test(detail)) return reply({error:"Mailbox already exists"},409);
+     if (/unique constraint failed:\s*users\.email/i.test(detail)) return reply({error:"Mailbox already exists"},409);
      console.error("Patria registration database error:", detail);
      return reply({error:"Account creation failed",detail},500);
     }
