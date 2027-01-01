@@ -32,7 +32,12 @@ export default {
     if(!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(name)||password.length<10||password.length>128)return reply({error:"Invalid username or password"},400);
     const email=name+"@"+(env.MAIL_DOMAIN||"patriabd.top"),salt=crypto.getRandomValues(new Uint8Array(16));
     try { await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),email,await passHash(password,salt),b64(salt),Date.now()).run(); }
-    catch { return reply({error:"Mailbox already exists"},409); }
+    catch (err) {
+     const detail = err instanceof Error ? err.message : String(err);
+     if (/unique constraint failed:\\s*users\\.email/i.test(detail)) return reply({error:"Mailbox already exists"},409);
+     console.error("Patria registration database error:", detail);
+     return reply({error:"Account creation failed",detail},500);
+    }
     return reply({email},201);
    }
    if(u.pathname==="/api/login"&&req.method==="POST") {
