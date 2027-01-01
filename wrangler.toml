@@ -9,7 +9,7 @@ CORS_ORIGINS = "https://account.patria.top,https://mail.patria.top"
 [[d1_databases]]
 binding = "DB"
 database_name = "patria-mail"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "46d69f95-2093-4285-8f67-2e08ed38afd4"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
