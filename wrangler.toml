@@ -3,4 +3,19 @@ main = "src/index.ts"
 compatibility_date = "2026-12-31"
 
 [vars]
+MAIL_DOMAIN = "patria.top"
 CORS_ORIGINS = "https://account.patria.top,https://mail.patria.top"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "patria-mail"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "MAIL"
+bucket_name = "patria-mail"
+
+[[send_email]]
+name = "EMAIL"
+remote = true
