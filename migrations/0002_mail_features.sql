@@ -1,0 +1,12 @@
+ALTER TABLE messages ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN category TEXT NOT NULL DEFAULT 'primary';
+ALTER TABLE messages ADD COLUMN thread_id TEXT;
+CREATE INDEX IF NOT EXISTS messages_owner_thread_idx ON messages(owner_id,thread_id,received_at DESC);
+CREATE INDEX IF NOT EXISTS messages_owner_starred_idx ON messages(owner_id,is_starred,received_at DESC);
+CREATE TABLE IF NOT EXISTS labels(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,color TEXT NOT NULL DEFAULT '#5f6368',UNIQUE(owner_id,name));
+CREATE TABLE IF NOT EXISTS message_labels(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,PRIMARY KEY(message_id,label_id));
+CREATE TABLE IF NOT EXISTS contacts(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,email TEXT NOT NULL,phone TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,UNIQUE(owner_id,email));
+CREATE INDEX IF NOT EXISTS contacts_owner_name_idx ON contacts(owner_id,name);
+CREATE TABLE IF NOT EXISTS signatures(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,content_html TEXT NOT NULL,is_default INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,UNIQUE(owner_id,name));
+CREATE TABLE IF NOT EXISTS filters(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,from_match TEXT NOT NULL DEFAULT '',subject_match TEXT NOT NULL DEFAULT '',action TEXT NOT NULL CHECK(action IN ('archive','star','spam','label')),label_id TEXT,created_at INTEGER NOT NULL);
