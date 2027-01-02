@@ -1,1 +1,19 @@
-{"name":"patria-mail","private":true,"version":"1.0.0","type":"module","scripts":{"dev":"wrangler dev","deploy":"wrangler deploy","db:create":"wrangler d1 create patria-mail","db:migrate":"wrangler d1 migrations apply patria-mail --remote","types":"wrangler types"},"devDependencies":{"wrangler":"^4.0.0"}}
+{
+  "name": "patria-mail",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create patria-mail",
+    "db:migrate": "wrangler d1 migrations apply patria-mail --remote",
+    "types": "wrangler types"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "postal-mime": "^2.4.3"
+  }
+}
