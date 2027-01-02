@@ -60,13 +60,28 @@ export default {
     const rows=folder?await env.DB.prepare(sql).bind(user.id,folder).all():await env.DB.prepare(sql).bind(user.id).all();
     return reply({messages:rows.results});
    }
+   const rawMatch=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)\/raw$/i);
    const m=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)$/i);
-   if(m&&req.method==="GET") {
-    const row=await env.DB.prepare("SELECT id,object_key FROM messages WHERE id=? AND owner_id=?").bind(m[1],user.id).first();
+   if((m||rawMatch)&&req.method==="GET") {
+    const messageId=(m||rawMatch)[1];
+    const row=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,object_key FROM messages WHERE id=? AND owner_id=?").bind(messageId,user.id).first();
     if(!row)return reply({error:"Message not found"},404);
-    const obj=await env.MAIL.get(row.object_key);if(!obj)return reply({error:"Message content unavailable"},404);
-    await env.DB.prepare("UPDATE messages SET is_read=1 WHERE id=?").bind(row.id).run();
-    return new Response(obj.body,{headers:{"content-type":"message/rfc822","content-disposition":"attachment; filename=message.eml"}});
+    const obj=await env.MAIL.get(row.object_key);
+    if(!obj)return reply({error:"Message content unavailable"},404);
+    const raw=await obj.text();
+    await env.DB.prepare("UPDATE messages SET is_read=1 WHERE id=? AND owner_id=?").bind(row.id,user.id).run();
+    if(rawMatch)return new Response(raw,{headers:{...headers,"content-type":"message/rfc822; charset=utf-8","content-disposition":"attachment; filename=message.eml","cache-control":"no-store"}});
+    const split=raw.search(/\r?\n\r?\n/);
+    const headerText=split>=0?raw.slice(0,split):raw;
+    const body=split>=0?raw.slice(split).replace(/^\r?\n\r?\n/,""):"";
+    const parsedHeaders={};
+    let current="";
+    for(const line of headerText.split(/\r?\n/)){
+     if(/^[ \t]/.test(line)&&current){parsedHeaders[current]+=" "+line.trim();continue;}
+     const p=line.indexOf(":");
+     if(p>0){current=line.slice(0,p).trim().toLowerCase();parsedHeaders[current]=line.slice(p+1).trim();}
+    }
+    return reply({message:{id:row.id,folder:row.folder,from:row.sender,to:row.recipient,subject:row.subject,preview:row.preview,receivedAt:row.received_at,isRead:1,headers:parsedHeaders,text:body,raw}});
    }
    if(u.pathname==="/api/send"&&req.method==="POST") {
     const b=await req.json(),to=norm(b.to),subject=String(b.subject||"").slice(0,998),text=String(b.text||"").slice(0,100000),html=String(b.html||"").slice(0,200000);
