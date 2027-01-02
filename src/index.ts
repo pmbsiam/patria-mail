@@ -58,7 +58,8 @@ function parseMime(raw) {
  return result;
 }
 
-async function makeThreadId(subject,from,to){const clean=String(subject||"").replace(/^(?:(?:re|fw|fwd):\\s*)+/i,"").trim().toLowerCase(),people=[String(from||"").toLowerCase(),String(to||"").toLowerCase()].sort().join("|"),bytes=await crypto.subtle.digest("SHA-256",enc.encode(clean+"|"+people));return Array.from(new Uint8Array(bytes).slice(0,16)).map(x=>x.toString(16).padStart(2,"0")).join("");}\nasync function tokenHash(t) {
+async function makeThreadId(subject,from,to){const clean=String(subject||"").replace(/^(?:(?:re|fw|fwd):\\s*)+/i,"").trim().toLowerCase(),people=[String(from||"").toLowerCase(),String(to||"").toLowerCase()].sort().join("|"),bytes=await crypto.subtle.digest("SHA-256",enc.encode(clean+"|"+people));return Array.from(new Uint8Array(bytes).slice(0,16)).map(x=>x.toString(16).padStart(2,"0")).join("");}
+async function tokenHash(t) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(t)))).map(x=>x.toString(16).padStart(2,"0")).join("");
 }
 async function auth(req,env) {
