@@ -247,7 +247,5 @@ export default {
    else if(rule.action==="spam")await env.DB.prepare("UPDATE messages SET folder='spam' WHERE id=?").bind(id).run();
    else if(rule.action==="label"&&rule.label_id)await env.DB.prepare("INSERT OR IGNORE INTO message_labels(message_id,label_id) VALUES(?,?)").bind(id,rule.label_id).run();
   }
-  const rules=await env.DB.prepare("SELECT from_match,subject_match,action,label_id FROM filters WHERE owner_id=?").bind(user.id).all();
-  for(const rule of rules.results){if((!rule.from_match||sender.includes(rule.from_match.toLowerCase()))&&(!rule.subject_match||subject.toLowerCase().includes(rule.subject_match.toLowerCase()))){if(rule.action==="archive")await env.DB.prepare("UPDATE messages SET archived=1 WHERE id=?").bind(id).run();else if(rule.action==="star")await env.DB.prepare("UPDATE messages SET is_starred=1 WHERE id=?").bind(id).run();else if(rule.action==="spam")await env.DB.prepare("UPDATE messages SET folder='spam' WHERE id=?").bind(id).run();else if(rule.action==="label"&&rule.label_id)await env.DB.prepare("INSERT OR IGNORE INTO message_labels(message_id,label_id) VALUES(?,?)").bind(id,rule.label_id).run();}}
  }
 };
