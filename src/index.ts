@@ -170,12 +170,10 @@ export default {
   if(!to.endsWith("@"+domain)){message.setReject("Recipient domain not hosted here");return;}
   const user=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
   if(!user){message.setReject("Mailbox does not exist");return;}
-  const raw=await new Response(message.raw).arrayBuffer(),rawText=new TextDecoder().decode(raw);
-  const split=rawText.search(/\r?\n\r?\n/),head=split>=0?rawText.slice(0,split):rawText,body=split>=0?rawText.slice(split).replace(/^\r?\n\r?\n/,""):"";
-  const sm=head.match(/^subject:\s*(.*(?:\r?\n[ \t].*)*)/im);
-  const subject=(sm?.[1]||message.headers.get("subject")||"(no subject)").replace(/\r?\n[ \t]+/g," ").trim();
-  const id=crypto.randomUUID(),key="mail/"+user.id+"/"+id+".eml",now=Date.now();
-  await env.MAIL.put(key,raw);
-  await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,user.id,"inbox",norm(message.from),to,subject,body.replace(/\s+/g," ").slice(0,180),key,now).run();
+  const raw=await new Response(message.raw).arrayBuffer(),rawText=new TextDecoder().decode(raw),split=rawText.search(/\\r?\\n\\r?\\n/),headers=parseHeaderBlock(split>=0?rawText.slice(0,split):rawText),parsed=parseMime(rawText);
+  const subject=decodeMimeHeader(headers.subject||message.headers.get("subject")||"(no subject)"),id=crypto.randomUUID(),key="mail/"+user.id+"/"+id+".eml",now=Date.now();
+  await env.MAIL.put(key,JSON.stringify({format:"patria-message",from:norm(message.from),to,subject,text:parsed.text,html:parsed.html,attachments:parsed.attachments,replyTo:headers["reply-to"]||"",headers,receivedAt:now,raw:rawText}));
+  const preview=(parsed.text||parsed.html.replace(/<[^>]*>/g," ")||subject).replace(/\\s+/g," ").slice(0,180);
+  await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,user.id,"inbox",norm(message.from),to,subject,preview,key,now).run();
  }
 };
