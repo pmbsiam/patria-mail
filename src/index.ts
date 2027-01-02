@@ -58,7 +58,7 @@ function parseMime(raw) {
  return result;
 }
 
-async function tokenHash(t) {
+async function makeThreadId(subject,from,to){const clean=String(subject||"").replace(/^(?:(?:re|fw|fwd):\\s*)+/i,"").trim().toLowerCase(),people=[String(from||"").toLowerCase(),String(to||"").toLowerCase()].sort().join("|"),bytes=await crypto.subtle.digest("SHA-256",enc.encode(clean+"|"+people));return Array.from(new Uint8Array(bytes).slice(0,16)).map(x=>x.toString(16).padStart(2,"0")).join("");}\nasync function tokenHash(t) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(t)))).map(x=>x.toString(16).padStart(2,"0")).join("");
 }
 async function auth(req,env) {
@@ -152,7 +152,7 @@ export default {
    const m=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)$/i);
    if((m||rawMatch)&&req.method==="GET") {
     const messageId=(m||rawMatch)[1];
-    const row=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,object_key FROM messages WHERE id=? AND owner_id=?").bind(messageId,user.id).first();
+    const row=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,object_key,is_starred,archived,category,thread_id FROM messages WHERE id=? AND owner_id=?").bind(messageId,user.id).first();
     if(!row)return reply({error:"Message not found"},404);
     const obj=await env.MAIL.get(row.object_key);
     if(!obj)return reply({error:"Message content unavailable"},404);
@@ -188,15 +188,15 @@ export default {
     if(external.length){
      await env.EMAIL.send({...emailPayload,to:toList.filter(x=>external.includes(x)),cc:ccList.filter(x=>external.includes(x)),bcc:bccList.filter(x=>external.includes(x))});
     }
-    const now=Date.now(),sentId=crypto.randomUUID(),sentKey="mail/"+user.id+"/"+sentId+".eml";
+    const now=Date.now(),sentId=crypto.randomUUID(),sentKey="mail/"+user.id+"/"+sentId+".eml",threadId=await makeThreadId(subject,user.email,all.join(", "));
     const sentRaw=JSON.stringify({...envelope,to:toList,from:user.email,subject,receivedAt:now});
     await env.MAIL.put(sentKey,sentRaw);
-    await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(sentId,user.id,"sent",user.email,all.join(", "),subject,text.slice(0,180)||subject,sentKey,now).run();
+    await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read,thread_id) VALUES(?,?,?,?,?,?,?,?,?,1,?)").bind(sentId,user.id,"sent",user.email,all.join(", "),subject,text.slice(0,180)||subject,sentKey,now,threadId).run();
     for(const addr of internal){
      const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(addr).first();
      const id=crypto.randomUUID(),key="mail/"+rec.id+"/"+id+".eml";
-     await env.MAIL.put(key,JSON.stringify({...envelope,to:addr,cc:ccList,bcc:[],from:user.email,subject,receivedAt:now}));
-     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,addr,subject,text.slice(0,180)||subject,key,now).run();
+     await env.MAIL.put(key,JSON.stringify({...envelope,to:addr,cc:ccList,bcc:[],from:user.email,subject,receivedAt:now,threadId}));
+     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read,thread_id) VALUES(?,?,?,?,?,?,?,?,?,0,?)").bind(id,rec.id,"inbox",user.email,addr,subject,text.slice(0,180)||subject,key,now,threadId).run();
     }
     return reply({ok:true,delivery:external.length&&internal.length?"mixed":external.length?"cloudflare-email-service":"internal",messageId:sentId});
    }
