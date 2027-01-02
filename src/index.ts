@@ -127,7 +127,7 @@ export default {
     const rows=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,is_starred,archived,category,thread_id FROM messages WHERE "+where+" ORDER BY received_at DESC LIMIT 200").bind(...params).all();
     return reply({messages:rows.results});
    }
-   const actionMatch=u.pathname.match(/^\\/api\\/messages\\/([0-9a-f-]+)\\/actions$/i);
+   const actionMatch=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)\/actions$/i);
    if(actionMatch&&req.method==="PATCH"){
     const b=await req.json(),id=actionMatch[1],row=await env.DB.prepare("SELECT id FROM messages WHERE id=? AND owner_id=?").bind(id,user.id).first();if(!row)return reply({error:"Message not found"},404);
     const action=String(b.action||"");
@@ -149,7 +149,7 @@ export default {
     else await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(id,user.id,"drafts",user.email,envelope.to,envelope.subject,(envelope.text||envelope.subject).slice(0,180),key,now).run();
     return reply({ok:true,id,savedAt:now});
    }
-   const draftMatch=u.pathname.match(/^\\/api\\/drafts\\/([0-9a-f-]+)$/i);
+   const draftMatch=u.pathname.match(/^\/api\/drafts\/([0-9a-f-]+)$/i);
    if(draftMatch&&req.method==="DELETE"){await env.DB.prepare("DELETE FROM messages WHERE id=? AND owner_id=? AND folder='drafts'").bind(draftMatch[1],user.id).run();return reply({ok:true});}
    const labelMessages=u.pathname.match(/^\/api\/labels\/([0-9a-f-]+)\/messages$/i);
    if(labelMessages&&req.method==="GET"){
@@ -158,7 +158,7 @@ export default {
    }
    if(u.pathname==="/api/labels"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,name,color FROM labels WHERE owner_id=? ORDER BY name").bind(user.id).all();return reply({labels:rows.results});}
    if(u.pathname==="/api/labels"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,60);if(!name)return reply({error:"Label name required"},400);await env.DB.prepare("INSERT INTO labels(id,owner_id,name,color) VALUES(?,?,?,?)").bind(id,user.id,name,String(b.color||"#5f6368").slice(0,20)).run();return reply({ok:true,id,name});}
-   const labelMatch=u.pathname.match(/^\\/api\\/labels\\/([0-9a-f-]+)$/i);
+   const labelMatch=u.pathname.match(/^\/api\/labels\/([0-9a-f-]+)$/i);
    if(labelMatch&&req.method==="DELETE"){await env.DB.prepare("DELETE FROM labels WHERE id=? AND owner_id=?").bind(labelMatch[1],user.id).run();return reply({ok:true});}
    if(u.pathname==="/api/contacts"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,name,email,phone,notes FROM contacts WHERE owner_id=? ORDER BY name LIMIT 500").bind(user.id).all();return reply({contacts:rows.results});}
    if(u.pathname==="/api/contacts"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,120),addr=norm(b.email);if(!name||!valid(addr))return reply({error:"Contact name and valid email required"},400);await env.DB.prepare("INSERT INTO contacts(id,owner_id,name,email,phone,notes,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,user.id,name,addr,String(b.phone||"").slice(0,40),String(b.notes||"").slice(0,500),Date.now()).run();return reply({ok:true,id});}
