@@ -138,6 +138,11 @@ export default {
    }
    const draftMatch=u.pathname.match(/^\\/api\\/drafts\\/([0-9a-f-]+)$/i);
    if(draftMatch&&req.method==="DELETE"){await env.DB.prepare("DELETE FROM messages WHERE id=? AND owner_id=? AND folder='drafts'").bind(draftMatch[1],user.id).run();return reply({ok:true});}
+   const labelMessages=u.pathname.match(/^\/api\/labels\/([0-9a-f-]+)\/messages$/i);
+   if(labelMessages&&req.method==="GET"){
+    const rows=await env.DB.prepare("SELECT messages.id,messages.folder,messages.sender,messages.recipient,messages.subject,messages.preview,messages.received_at,messages.is_read,messages.is_starred,messages.archived,messages.category,messages.thread_id FROM message_labels JOIN messages ON messages.id=message_labels.message_id JOIN labels ON labels.id=message_labels.label_id WHERE labels.id=? AND labels.owner_id=? AND messages.owner_id=? ORDER BY messages.received_at DESC LIMIT 200").bind(labelMessages[1],user.id,user.id).all();
+    return reply({messages:rows.results});
+   }
    if(u.pathname==="/api/labels"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,name,color FROM labels WHERE owner_id=? ORDER BY name").bind(user.id).all();return reply({labels:rows.results});}
    if(u.pathname==="/api/labels"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,60);if(!name)return reply({error:"Label name required"},400);await env.DB.prepare("INSERT INTO labels(id,owner_id,name,color) VALUES(?,?,?,?)").bind(id,user.id,name,String(b.color||"#5f6368").slice(0,20)).run();return reply({ok:true,id,name});}
    const labelMatch=u.pathname.match(/^\\/api\\/labels\\/([0-9a-f-]+)$/i);
