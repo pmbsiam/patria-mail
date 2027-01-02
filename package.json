@@ -12,8 +12,5 @@
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
-  },
-  "dependencies": {
-    "postal-mime": "^2.4.3"
   }
 }
