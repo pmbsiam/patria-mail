@@ -185,7 +185,7 @@ export default {
     await env.DB.prepare("UPDATE messages SET is_read=1 WHERE id=? AND owner_id=?").bind(row.id,user.id).run();
     try {
      const stored=JSON.parse(raw);
-     if(stored&&stored.format==="patria-message")return reply({message:{id:row.id,folder:row.folder,from:stored.from||row.sender,to:stored.to||row.recipient,subject:stored.subject||row.subject,preview:row.preview,receivedAt:stored.receivedAt||row.received_at,isRead:1,cc:stored.cc||[],bcc:stored.bcc||[],replyTo:stored.replyTo||"",text:stored.text||"",html:stored.html||"",attachments:stored.attachments||[],isStarred:row.is_starred,category:row.category}});
+     if(stored&&stored.format==="patria-message")return reply({message:{id:row.id,folder:row.folder,from:stored.from||row.sender,to:stored.to||row.recipient,subject:stored.subject||row.subject,preview:row.preview,receivedAt:stored.receivedAt||row.received_at,isRead:1,cc:stored.cc||[],bcc:stored.bcc||[],replyTo:stored.replyTo||"",text:stored.text||"",html:stored.html||"",attachments:stored.attachments||[],isStarred:row.is_starred,category:row.category,threadId:row.thread_id}});
     } catch {}
     const split=raw.search(/\\r?\\n\\r?\\n/),parsedHeaders=parseHeaderBlock(split>=0?raw.slice(0,split):raw),parsed=parseMime(raw);
     if(rawMatch){try{const stored=JSON.parse(raw);if(stored.raw)return new Response(stored.raw,{headers:{...headers,"content-type":"message/rfc822; charset=utf-8","content-disposition":"attachment; filename=message.eml","cache-control":"no-store"}});}catch{}return new Response(raw,{headers:{...headers,"content-type":"message/rfc822; charset=utf-8","content-disposition":"attachment; filename=message.eml","cache-control":"no-store"}});}
@@ -238,5 +238,7 @@ export default {
   await env.MAIL.put(key,JSON.stringify({format:"patria-message",from:sender,to,subject,text:parsed.text,html:parsed.html,attachments:parsed.attachments,replyTo:headers["reply-to"]||"",headers,receivedAt:now,raw:rawText}));
   const preview=(parsed.text||parsed.html.replace(/<[^>]*>/g," ")||subject).replace(/\\s+/g," ").slice(0,180);
   await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read,thread_id) VALUES(?,?,?,?,?,?,?,?,?,0,?)").bind(id,user.id,"inbox",sender,to,subject,preview,key,now,threadId).run();
+  const rules=await env.DB.prepare("SELECT from_match,subject_match,action,label_id FROM filters WHERE owner_id=?").bind(user.id).all();
+  for(const rule of rules.results){if((!rule.from_match||sender.includes(rule.from_match.toLowerCase()))&&(!rule.subject_match||subject.toLowerCase().includes(rule.subject_match.toLowerCase()))){if(rule.action==="archive")await env.DB.prepare("UPDATE messages SET archived=1 WHERE id=?").bind(id).run();else if(rule.action==="star")await env.DB.prepare("UPDATE messages SET is_starred=1 WHERE id=?").bind(id).run();else if(rule.action==="spam")await env.DB.prepare("UPDATE messages SET folder='spam' WHERE id=?").bind(id).run();else if(rule.action==="label"&&rule.label_id)await env.DB.prepare("INSERT OR IGNORE INTO message_labels(message_id,label_id) VALUES(?,?)").bind(id,rule.label_id).run();}}
  }
 };
