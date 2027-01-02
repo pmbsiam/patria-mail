@@ -148,6 +148,13 @@ export default {
    if(u.pathname==="/api/signatures"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,80),html=String(b.html||"").slice(0,10000);if(!name)return reply({error:"Signature name required"},400);if(b.isDefault)await env.DB.prepare("UPDATE signatures SET is_default=0 WHERE owner_id=?").bind(user.id).run();await env.DB.prepare("INSERT INTO signatures(id,owner_id,name,content_html,is_default,created_at) VALUES(?,?,?,?,?,?)").bind(id,user.id,name,html,b.isDefault?1:0,Date.now()).run();return reply({ok:true,id});}
    if(u.pathname==="/api/filters"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,from_match,subject_match,action,label_id FROM filters WHERE owner_id=? ORDER BY created_at DESC").bind(user.id).all();return reply({filters:rows.results});}
    if(u.pathname==="/api/filters"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),action=String(b.action||"");if(!["archive","star","spam","label"].includes(action))return reply({error:"Invalid filter action"},400);await env.DB.prepare("INSERT INTO filters(id,owner_id,from_match,subject_match,action,label_id,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,user.id,String(b.from||"").slice(0,160),String(b.subject||"").slice(0,160),action,b.labelId||null,Date.now()).run();return reply({ok:true,id});}
+   const threadMatch=u.pathname.match(/^\/api\/threads\/([a-f0-9]+)$/i);
+   if(threadMatch&&req.method==="GET"){
+    const rows=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,object_key,is_starred,category FROM messages WHERE owner_id=? AND thread_id=? ORDER BY received_at ASC LIMIT 100").bind(user.id,threadMatch[1]).all();
+    const thread=[];
+    for(const row of rows.results){const obj=await env.MAIL.get(row.object_key);if(!obj)continue;let stored={};try{stored=JSON.parse(await obj.text());}catch{}thread.push({id:row.id,folder:row.folder,from:stored.from||row.sender,to:stored.to||row.recipient,subject:stored.subject||row.subject,receivedAt:stored.receivedAt||row.received_at,text:stored.text||"",html:stored.html||"",attachments:stored.attachments||[],cc:stored.cc||[],isRead:row.is_read,isStarred:row.is_starred});}
+    return reply({messages:thread});
+   }
    const rawMatch=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)\/raw$/i);
    const m=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)$/i);
    if((m||rawMatch)&&req.method==="GET") {
