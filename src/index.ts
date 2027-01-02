@@ -1,4 +1,3 @@
-import PostalMime from "postal-mime";
 const enc = new TextEncoder();
 const json = (v, s=200) => new Response(JSON.stringify(v), {status:s, headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const norm = s => String(s || "").trim().toLowerCase();
@@ -171,12 +170,10 @@ export default {
   if(!to.endsWith("@"+domain)){message.setReject("Recipient domain not hosted here");return;}
   const user=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
   if(!user){message.setReject("Mailbox does not exist");return;}
-  const raw=await new Response(message.raw).arrayBuffer(),parsed=await PostalMime.parse(raw);
-  const subject=parsed.subject||message.headers.get("subject")||"(no subject)",id=crypto.randomUUID(),key="mail/"+user.id+"/"+id+".eml",now=Date.now();
-  const attachments=(parsed.attachments||[]).map((a,i)=>{const bytes=a.content instanceof Uint8Array?a.content:new Uint8Array(a.content||[]);let binary="";for(let p=0;p<bytes.length;p+=8192)binary+=String.fromCharCode(...bytes.subarray(p,p+8192));return{filename:a.filename||("attachment-"+(i+1)),type:a.mimeType||"application/octet-stream",content:btoa(binary),contentId:a.contentId||"",inline:a.disposition==="inline"||!!a.contentId};});
-  const envelope={format:"patria-message",from:norm(message.from),to,subject,text:parsed.text||"",html:parsed.html||"",attachments,replyTo:parsed.headers?.find(h=>h.key.toLowerCase()==="reply-to")?.value||"",messageId:parsed.messageId||"",inReplyTo:parsed.inReplyTo||"",references:parsed.references||[],receivedAt:now};
-  await env.MAIL.put(key,JSON.stringify(envelope));
-  const preview=(envelope.text||envelope.html.replace(/<[^>]*>/g," ")||subject).replace(/\\s+/g," ").slice(0,180);
+  const raw=await new Response(message.raw).arrayBuffer(),rawText=new TextDecoder().decode(raw),split=rawText.search(/\\r?\\n\\r?\\n/),headers=parseHeaderBlock(split>=0?rawText.slice(0,split):rawText),parsed=parseMime(rawText);
+  const subject=decodeMimeHeader(headers.subject||message.headers.get("subject")||"(no subject)"),id=crypto.randomUUID(),key="mail/"+user.id+"/"+id+".eml",now=Date.now();
+  await env.MAIL.put(key,JSON.stringify({format:"patria-message",from:norm(message.from),to,subject,text:parsed.text,html:parsed.html,attachments:parsed.attachments,replyTo:headers["reply-to"]||"",headers,receivedAt:now,raw:rawText}));
+  const preview=(parsed.text||parsed.html.replace(/<[^>]*>/g," ")||subject).replace(/\\s+/g," ").slice(0,180);
   await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,user.id,"inbox",norm(message.from),to,subject,preview,key,now).run();
  }
 };
