@@ -8,6 +8,56 @@ async function passHash(p,s) {
   const k=await crypto.subtle.importKey("raw",enc.encode(p),"PBKDF2",false,["deriveBits"]);
   return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:s,iterations:100000,hash:"SHA-256"},k,256));
 }
+function parseHeaderBlock(raw) {
+ const out={}; let key="";
+ for (const line of raw.split(/\r?\n/)) {
+  if (/^[ \t]/.test(line) && key) { out[key]+=" "+line.trim(); continue; }
+  const p=line.indexOf(":"); if(p>0){key=line.slice(0,p).trim().toLowerCase();out[key]=line.slice(p+1).trim();}
+ }
+ return out;
+}
+function decodeMimeHeader(value="") {
+ return String(value).replace(/=\?([^?]+)\?([bq])\?([^?]*)\?=/gi,(_,cs,kind,data)=>{
+  try {
+   if(kind.toLowerCase()==="b") return new TextDecoder(cs).decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
+   const v=data.replace(/_/g," ").replace(/=([0-9a-f]{2})/gi,(_,h)=>String.fromCharCode(parseInt(h,16)));
+   return new TextDecoder(cs).decode(Uint8Array.from(v,c=>c.charCodeAt(0)));
+  } catch { return data; }
+ });
+}
+function mimeParams(value="") {
+ const p=String(value).split(";"),type=p.shift().trim().toLowerCase(),params={};
+ for(const v of p){const i=v.indexOf("=");if(i>0)params[v.slice(0,i).trim().toLowerCase()]=v.slice(i+1).trim().replace(/^["']|["']$/g,"");}
+ return {type,params};
+}
+function decodeMimeBody(body,transfer,charset) {
+ try {
+  if(transfer==="base64") return new TextDecoder(charset||"utf-8").decode(Uint8Array.from(atob(body.replace(/\s/g,"")),c=>c.charCodeAt(0)));
+  if(transfer==="quoted-printable"){const v=body.replace(/=\r?\n/g,"").replace(/=([0-9a-f]{2})/gi,(_,h)=>String.fromCharCode(parseInt(h,16)));return new TextDecoder(charset||"utf-8").decode(Uint8Array.from(v,c=>c.charCodeAt(0)));}
+  return body.replace(/\r\n/g,"\n");
+ } catch {return body;}
+}
+function parseMime(raw) {
+ const result={text:"",html:"",attachments:[]};
+ function part(source) {
+  const split=source.search(/\r?\n\r?\n/); if(split<0)return;
+  const headers=parseHeaderBlock(source.slice(0,split)),body=source.slice(split).replace(/^\r?\n\r?\n/,"");
+  const ct=mimeParams(headers["content-type"]||"text/plain; charset=utf-8"),disp=mimeParams(headers["content-disposition"]||"");
+  const transfer=(headers["content-transfer-encoding"]||"").toLowerCase(),filename=decodeMimeHeader(disp.params.filename||ct.params.name||"");
+  if(ct.type.startsWith("multipart/")&&ct.params.boundary){for(const chunk of body.split("--"+ct.params.boundary)){const v=chunk.replace(/^\r?\n/,"").replace(/\r?\n--?\s*$/,"").trim();if(v&&v!=="--")part(v);}return;}
+  const cid=(headers["content-id"]||"").replace(/^<|>$/g,"");
+  if(disp.type==="attachment"||filename||cid||(!ct.type.startsWith("text/")&&ct.type!=="message/rfc822")){
+   const content=transfer==="base64"?body.replace(/\s/g,""):btoa(body);
+   result.attachments.push({filename:filename||("attachment-"+(result.attachments.length+1)),type:ct.type||"application/octet-stream",content,contentId:cid,inline:disp.type==="inline"||!!cid});return;
+  }
+  const decoded=decodeMimeBody(body,transfer,ct.params.charset);
+  if(ct.type==="text/html")result.html=decoded;else if(ct.type==="text/plain"&&!result.text)result.text=decoded;
+ }
+ part(raw);
+ for(const a of result.attachments){if(a.inline&&a.contentId&&a.type.startsWith("image/"))result.html=result.html.replace(new RegExp("cid:"+a.contentId,"gi"),"data:"+a.type+";base64,"+a.content);}
+ return result;
+}
+
 async function tokenHash(t) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(t)))).map(x=>x.toString(16).padStart(2,"0")).join("");
 }
