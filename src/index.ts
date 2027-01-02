@@ -133,7 +133,7 @@ export default {
     const envelope={format:"patria-message",from:user.email,to:String(b.to||""),cc:String(b.cc||""),bcc:String(b.bcc||""),subject:String(b.subject||"").slice(0,998),text:String(b.text||"").slice(0,100000),html:String(b.html||"").slice(0,200000),attachments:Array.isArray(b.attachments)?b.attachments:[],replyTo:String(b.replyTo||"")};
     const key=old?.object_key||"mail/"+user.id+"/"+id+".eml";await env.MAIL.put(key,JSON.stringify(envelope));
     if(old)await env.DB.prepare("UPDATE messages SET recipient=?,subject=?,preview=?,received_at=? WHERE id=? AND owner_id=?").bind(envelope.to,envelope.subject,(envelope.text||envelope.subject).slice(0,180),now,id,user.id).run();
-    else await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(id,user.id,"drafts",user.email,envelope.to,envelope.subject,(envelope.text||envelope.subject).slice(0,180),key,now).run();
+    else await env.DB.prepare("undefined").bind(id,user.id,"drafts",user.email,envelope.to,envelope.subject,(envelope.text||envelope.subject).slice(0,180),key,now).run();
     return reply({ok:true,id,savedAt:now});
    }
    const draftMatch=u.pathname.match(/^\\/api\\/drafts\\/([0-9a-f-]+)$/i);
