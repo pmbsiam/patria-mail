@@ -71,6 +71,10 @@ export default {
     const raw=await obj.text();
     await env.DB.prepare("UPDATE messages SET is_read=1 WHERE id=? AND owner_id=?").bind(row.id,user.id).run();
     if(rawMatch)return new Response(raw,{headers:{...headers,"content-type":"message/rfc822; charset=utf-8","content-disposition":"attachment; filename=message.eml","cache-control":"no-store"}});
+    try {
+     const stored=JSON.parse(raw);
+     if(stored&&stored.format==="patria-message")return reply({message:{id:row.id,folder:row.folder,from:row.sender,to:row.recipient,subject:row.subject,preview:row.preview,receivedAt:row.received_at,isRead:1,cc:stored.cc||[],bcc:stored.bcc||[],replyTo:stored.replyTo||"",text:stored.text||"",html:stored.html||"",attachments:stored.attachments||[]}});
+    } catch {}
     const split=raw.search(/\r?\n\r?\n/);
     const headerText=split>=0?raw.slice(0,split):raw;
     const body=split>=0?raw.slice(split).replace(/^\r?\n\r?\n/,""):"";
@@ -84,27 +88,38 @@ export default {
     return reply({message:{id:row.id,folder:row.folder,from:row.sender,to:row.recipient,subject:row.subject,preview:row.preview,receivedAt:row.received_at,isRead:1,headers:parsedHeaders,text:body,raw}});
    }
    if(u.pathname==="/api/send"&&req.method==="POST") {
-    const b=await req.json(),to=norm(b.to),subject=String(b.subject||"").slice(0,998),text=String(b.text||"").slice(0,100000),html=String(b.html||"").slice(0,200000);
-    if(!valid(to)||(!text&&!html))return reply({error:"Valid recipient and body required"},400);
-    const domain=env.MAIL_DOMAIN||"patriabd.top";
-    if(to.endsWith("@"+domain)) {
-     const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(to).first();
-     if(!rec)return reply({error:"Patria mailbox not found"},404);
-     const id=crypto.randomUUID(),now=Date.now(),key="mail/"+rec.id+"/"+id+".eml";
-     const raw="From: "+user.email+"\r\nTo: "+to+"\r\nSubject: "+subject+"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+(text||html);
-     await env.MAIL.put(key,raw);
-     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,to,subject,text.slice(0,180),key,now).run();
-     const sentId=crypto.randomUUID(),sentKey="mail/"+user.id+"/"+sentId+".eml";
-     await env.MAIL.put(sentKey,raw);
-     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(sentId,user.id,"sent",user.email,to,subject,text.slice(0,180),sentKey,now).run();
-     return reply({ok:true,delivery:"internal",messageId:id});
+    const b=await req.json(),domain=env.MAIL_DOMAIN||"patriabd.top";
+    const list=v=>(Array.isArray(v)?v:String(v||"").split(",")).map(norm).filter(Boolean);
+    const toList=list(b.to),ccList=list(b.cc),bccList=list(b.bcc);
+    const subject=String(b.subject||"").slice(0,998),text=String(b.text||"").slice(0,100000),html=String(b.html||"").slice(0,200000);
+    const attachments=Array.isArray(b.attachments)?b.attachments:[];
+    const all=[...toList,...ccList,...bccList];
+    if(!all.length||all.length>50||all.some(x=>!valid(x))||(!text&&!html))return reply({error:"Valid recipients and message body required"},400);
+    if(attachments.length>20||attachments.some(a=>!a||typeof a.filename!=="string"||typeof a.content!=="string"||a.content.length>12000000))return reply({error:"Invalid or oversized attachments"},400);
+    const totalBytes=attachments.reduce((n,a)=>n+Math.floor(a.content.length*0.75),0);
+    if(totalBytes>20*1024*1024)return reply({error:"Attachments exceed the 20 MiB limit"},413);
+    const emailPayload={from:user.email,to:toList.length===1?toList[0]:toList,cc:ccList.length?ccList:undefined,bcc:bccList.length?bccList:undefined,subject,text:text||undefined,html:html||undefined,replyTo:valid(norm(b.replyTo))?norm(b.replyTo):undefined,attachments:attachments.map(a=>({content:a.content,filename:a.filename.slice(0,180),type:String(a.type||"application/octet-stream").slice(0,120),disposition:"attachment"}))};
+    const envelope={format:"patria-message",cc:ccList,bcc:bccList,replyTo:emailPayload.replyTo||"",text,html,attachments:emailPayload.attachments||[]};
+    const internal=all.filter(x=>x.endsWith("@"+domain));
+    const external=all.filter(x=>!x.endsWith("@"+domain));
+    for(const addr of internal){
+     const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(addr).first();
+     if(!rec)return reply({error:"Patria mailbox not found: "+addr},404);
     }
-    const sent=await env.EMAIL.send({from:user.email,to,subject,text:text||undefined,html:html||undefined});
-    const sentId=crypto.randomUUID(),now=Date.now(),sentKey="mail/"+user.id+"/"+sentId+".eml";
-    const raw="From: "+user.email+"\\r\\nTo: "+to+"\\r\\nSubject: "+subject+"\\r\\nContent-Type: text/plain; charset=utf-8\\r\\n\\r\\n"+(text||html);
-    await env.MAIL.put(sentKey,raw);
-    await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(sentId,user.id,"sent",user.email,to,subject,text.slice(0,180),sentKey,now).run();
-    return reply({ok:true,delivery:"cloudflare-email-service",messageId:sent.messageId});
+    if(external.length){
+     await env.EMAIL.send({...emailPayload,to:toList.filter(x=>external.includes(x)),cc:ccList.filter(x=>external.includes(x)),bcc:bccList.filter(x=>external.includes(x))});
+    }
+    const now=Date.now(),sentId=crypto.randomUUID(),sentKey="mail/"+user.id+"/"+sentId+".eml";
+    const sentRaw=JSON.stringify({...envelope,to:toList,from:user.email,subject,receivedAt:now});
+    await env.MAIL.put(sentKey,sentRaw);
+    await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(sentId,user.id,"sent",user.email,all.join(", "),subject,text.slice(0,180)||subject,sentKey,now).run();
+    for(const addr of internal){
+     const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(addr).first();
+     const id=crypto.randomUUID(),key="mail/"+rec.id+"/"+id+".eml";
+     await env.MAIL.put(key,JSON.stringify({...envelope,to:addr,from:user.email,subject,receivedAt:now}));
+     await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,addr,subject,text.slice(0,180)||subject,key,now).run();
+    }
+    return reply({ok:true,delivery:external.length&&internal.length?"mixed":external.length?"cloudflare-email-service":"internal",messageId:sentId});
    }
    return reply({error:"Not found"},404);
   } catch(err) { return reply({error:"Request failed",detail:err instanceof Error?err.message:"Unknown error"},500); }
