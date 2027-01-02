@@ -116,7 +116,7 @@ export default {
     for(const addr of internal){
      const rec=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(addr).first();
      const id=crypto.randomUUID(),key="mail/"+rec.id+"/"+id+".eml";
-     await env.MAIL.put(key,JSON.stringify({...envelope,to:addr,from:user.email,subject,receivedAt:now}));
+     await env.MAIL.put(key,JSON.stringify({...envelope,to:addr,cc:ccList,bcc:[],from:user.email,subject,receivedAt:now}));
      await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(id,rec.id,"inbox",user.email,addr,subject,text.slice(0,180)||subject,key,now).run();
     }
     return reply({ok:true,delivery:external.length&&internal.length?"mixed":external.length?"cloudflare-email-service":"internal",messageId:sentId});
