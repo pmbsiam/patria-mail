@@ -110,7 +110,19 @@ export default {
     if(folder==="archive"){where="owner_id=? AND archived=1";params=[user.id];}
     else if(folder==="starred"){where="owner_id=? AND is_starred=1 AND folder NOT IN ('trash','spam')";params=[user.id];}
     if(category&&category!=="all"){where+=" AND category=?";params.push(category);}
-    if(q){where+=" AND (sender LIKE ? OR recipient LIKE ? OR subject LIKE ? OR preview LIKE ?)";params.push("%"+q+"%","%"+q+"%","%"+q+"%","%"+q+"%");}
+    if(q){
+     let rest=q;const tokens=[...q.matchAll(/(from|to|subject|is|after|before):(?:"([^"]+)"|(\\S+))/gi)];
+     for(const token of tokens){const key=token[1].toLowerCase(),value=(token[2]||token[3]||"").toLowerCase();rest=rest.replace(token[0],"");
+      if(key==="from"){where+=" AND sender LIKE ?";params.push("%"+value+"%");}
+      else if(key==="to"){where+=" AND recipient LIKE ?";params.push("%"+value+"%");}
+      else if(key==="subject"){where+=" AND subject LIKE ?";params.push("%"+value+"%");}
+      else if(key==="is"&&value==="starred")where+=" AND is_starred=1";
+      else if(key==="is"&&value==="unread")where+=" AND is_read=0";
+      else if(key==="after"&&!isNaN(Date.parse(value))) {where+=" AND received_at>?";params.push(Date.parse(value));}
+      else if(key==="before"&&!isNaN(Date.parse(value))) {where+=" AND received_at<?";params.push(Date.parse(value));}
+     }
+     const term=rest.trim();if(term){where+=" AND (sender LIKE ? OR recipient LIKE ? OR subject LIKE ? OR preview LIKE ?)";params.push("%"+term+"%","%"+term+"%","%"+term+"%","%"+term+"%");}
+    }
     const rows=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,is_starred,archived,category,thread_id FROM messages WHERE "+where+" ORDER BY received_at DESC LIMIT 200").bind(...params).all();
     return reply({messages:rows.results});
    }
