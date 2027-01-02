@@ -70,7 +70,7 @@ export default {
  async fetch(req,env) {
   const u=new URL(req.url), origin=req.headers.get("Origin")||"";
   const allowed=(env.CORS_ORIGINS||"https://account.patriabd.top,https://mail.patriabd.top").split(",").map(x=>x.trim());
-  const headers={"Vary":"Origin","Access-Control-Allow-Methods":"GET,POST,OPTIONS","Access-Control-Allow-Headers":"Authorization,Content-Type","Access-Control-Max-Age":"600"};
+  const headers={"Vary":"Origin","Access-Control-Allow-Methods":"GET,POST,PATCH,DELETE,OPTIONS","Access-Control-Allow-Headers":"Authorization,Content-Type","Access-Control-Max-Age":"600"};
   if(origin&&allowed.includes(origin))headers["Access-Control-Allow-Origin"]=origin;
   const reply=(v,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{...headers,"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
   if(req.method==="OPTIONS")return new Response(null,{status:origin&&!allowed.includes(origin)?403:204,headers});
@@ -105,11 +105,49 @@ export default {
     return reply({ok:true});
    }
    if(u.pathname==="/api/messages"&&req.method==="GET") {
-    const folder=u.searchParams.get("folder");
-    const sql=folder?"SELECT id,folder,sender,recipient,subject,preview,received_at,is_read FROM messages WHERE owner_id=? AND folder=? ORDER BY received_at DESC LIMIT 100":"SELECT id,folder,sender,recipient,subject,preview,received_at,is_read FROM messages WHERE owner_id=? ORDER BY received_at DESC LIMIT 100";
-    const rows=folder?await env.DB.prepare(sql).bind(user.id,folder).all():await env.DB.prepare(sql).bind(user.id).all();
+    const folder=u.searchParams.get("folder")||"inbox",q=String(u.searchParams.get("q")||"").trim().slice(0,200),category=u.searchParams.get("category");
+    let where="owner_id=? AND folder=? AND archived=0",params=[user.id,folder];
+    if(folder==="archive"){where="owner_id=? AND archived=1";params=[user.id];}
+    else if(folder==="starred"){where="owner_id=? AND is_starred=1 AND folder NOT IN ('trash','spam')";params=[user.id];}
+    if(category&&category!=="all"){where+=" AND category=?";params.push(category);}
+    if(q){where+=" AND (sender LIKE ? OR recipient LIKE ? OR subject LIKE ? OR preview LIKE ?)";params.push("%"+q+"%","%"+q+"%","%"+q+"%","%"+q+"%");}
+    const rows=await env.DB.prepare("SELECT id,folder,sender,recipient,subject,preview,received_at,is_read,is_starred,archived,category,thread_id FROM messages WHERE "+where+" ORDER BY received_at DESC LIMIT 200").bind(...params).all();
     return reply({messages:rows.results});
    }
+   const actionMatch=u.pathname.match(/^\\/api\\/messages\\/([0-9a-f-]+)\\/actions$/i);
+   if(actionMatch&&req.method==="PATCH"){
+    const b=await req.json(),id=actionMatch[1],row=await env.DB.prepare("SELECT id FROM messages WHERE id=? AND owner_id=?").bind(id,user.id).first();if(!row)return reply({error:"Message not found"},404);
+    const action=String(b.action||"");
+    if(action==="star"||action==="unstar")await env.DB.prepare("UPDATE messages SET is_starred=? WHERE id=? AND owner_id=?").bind(action==="star"?1:0,id,user.id).run();
+    else if(action==="archive"||action==="unarchive")await env.DB.prepare("UPDATE messages SET archived=? WHERE id=? AND owner_id=?").bind(action==="archive"?1:0,id,user.id).run();
+    else if(action==="trash"||action==="spam"||action==="inbox")await env.DB.prepare("UPDATE messages SET folder=?,archived=0 WHERE id=? AND owner_id=?").bind(action==="inbox"?"inbox":action,id,user.id).run();
+    else if(action==="read"||action==="unread")await env.DB.prepare("UPDATE messages SET is_read=? WHERE id=? AND owner_id=?").bind(action==="read"?1:0,id,user.id).run();
+    else if(action==="category"){const cat=String(b.category||"primary");if(!["primary","social","promotions","updates","forums"].includes(cat))return reply({error:"Invalid category"},400);await env.DB.prepare("UPDATE messages SET category=? WHERE id=? AND owner_id=?").bind(cat,id,user.id).run();}
+    else if(action==="label"){const label=await env.DB.prepare("SELECT id FROM labels WHERE id=? AND owner_id=?").bind(String(b.labelId||""),user.id).first();if(!label)return reply({error:"Label not found"},404);await env.DB.prepare("INSERT OR IGNORE INTO message_labels(message_id,label_id) VALUES(?,?)").bind(id,label.id).run();}
+    else if(action==="unlabel")await env.DB.prepare("DELETE FROM message_labels WHERE message_id=? AND label_id IN (SELECT id FROM labels WHERE id=? AND owner_id=?)").bind(id,String(b.labelId||""),user.id).run();
+    else return reply({error:"Unsupported action"},400);
+    return reply({ok:true});
+   }
+   if(u.pathname==="/api/drafts"&&req.method==="POST"){
+    const b=await req.json(),id=String(b.id||crypto.randomUUID()),now=Date.now(),old=await env.DB.prepare("SELECT id,object_key FROM messages WHERE id=? AND owner_id=? AND folder='drafts'").bind(id,user.id).first();
+    const envelope={format:"patria-message",from:user.email,to:String(b.to||""),cc:String(b.cc||""),bcc:String(b.bcc||""),subject:String(b.subject||"").slice(0,998),text:String(b.text||"").slice(0,100000),html:String(b.html||"").slice(0,200000),attachments:Array.isArray(b.attachments)?b.attachments:[],replyTo:String(b.replyTo||"")};
+    const key=old?.object_key||"mail/"+user.id+"/"+id+".eml";await env.MAIL.put(key,JSON.stringify(envelope));
+    if(old)await env.DB.prepare("UPDATE messages SET recipient=?,subject=?,preview=?,received_at=? WHERE id=? AND owner_id=?").bind(envelope.to,envelope.subject,(envelope.text||envelope.subject).slice(0,180),now,id,user.id).run();
+    else await env.DB.prepare("INSERT INTO messages(id,owner_id,folder,sender,recipient,subject,preview,object_key,received_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,1)").bind(id,user.id,"drafts",user.email,envelope.to,envelope.subject,(envelope.text||envelope.subject).slice(0,180),key,now).run();
+    return reply({ok:true,id,savedAt:now});
+   }
+   const draftMatch=u.pathname.match(/^\\/api\\/drafts\\/([0-9a-f-]+)$/i);
+   if(draftMatch&&req.method==="DELETE"){await env.DB.prepare("DELETE FROM messages WHERE id=? AND owner_id=? AND folder='drafts'").bind(draftMatch[1],user.id).run();return reply({ok:true});}
+   if(u.pathname==="/api/labels"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,name,color FROM labels WHERE owner_id=? ORDER BY name").bind(user.id).all();return reply({labels:rows.results});}
+   if(u.pathname==="/api/labels"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,60);if(!name)return reply({error:"Label name required"},400);await env.DB.prepare("INSERT INTO labels(id,owner_id,name,color) VALUES(?,?,?,?)").bind(id,user.id,name,String(b.color||"#5f6368").slice(0,20)).run();return reply({ok:true,id,name});}
+   const labelMatch=u.pathname.match(/^\\/api\\/labels\\/([0-9a-f-]+)$/i);
+   if(labelMatch&&req.method==="DELETE"){await env.DB.prepare("DELETE FROM labels WHERE id=? AND owner_id=?").bind(labelMatch[1],user.id).run();return reply({ok:true});}
+   if(u.pathname==="/api/contacts"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,name,email,phone,notes FROM contacts WHERE owner_id=? ORDER BY name LIMIT 500").bind(user.id).all();return reply({contacts:rows.results});}
+   if(u.pathname==="/api/contacts"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,120),addr=norm(b.email);if(!name||!valid(addr))return reply({error:"Contact name and valid email required"},400);await env.DB.prepare("INSERT INTO contacts(id,owner_id,name,email,phone,notes,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,user.id,name,addr,String(b.phone||"").slice(0,40),String(b.notes||"").slice(0,500),Date.now()).run();return reply({ok:true,id});}
+   if(u.pathname==="/api/signatures"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,name,content_html,is_default FROM signatures WHERE owner_id=? ORDER BY is_default DESC,name").bind(user.id).all();return reply({signatures:rows.results});}
+   if(u.pathname==="/api/signatures"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),name=String(b.name||"").trim().slice(0,80),html=String(b.html||"").slice(0,10000);if(!name)return reply({error:"Signature name required"},400);if(b.isDefault)await env.DB.prepare("UPDATE signatures SET is_default=0 WHERE owner_id=?").bind(user.id).run();await env.DB.prepare("INSERT INTO signatures(id,owner_id,name,content_html,is_default,created_at) VALUES(?,?,?,?,?,?)").bind(id,user.id,name,html,b.isDefault?1:0,Date.now()).run();return reply({ok:true,id});}
+   if(u.pathname==="/api/filters"&&req.method==="GET"){const rows=await env.DB.prepare("SELECT id,from_match,subject_match,action,label_id FROM filters WHERE owner_id=? ORDER BY created_at DESC").bind(user.id).all();return reply({filters:rows.results});}
+   if(u.pathname==="/api/filters"&&req.method==="POST"){const b=await req.json(),id=crypto.randomUUID(),action=String(b.action||"");if(!["archive","star","spam","label"].includes(action))return reply({error:"Invalid filter action"},400);await env.DB.prepare("INSERT INTO filters(id,owner_id,from_match,subject_match,action,label_id,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,user.id,String(b.from||"").slice(0,160),String(b.subject||"").slice(0,160),action,b.labelId||null,Date.now()).run();return reply({ok:true,id});}
    const rawMatch=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)\/raw$/i);
    const m=u.pathname.match(/^\/api\/messages\/([0-9a-f-]+)$/i);
    if((m||rawMatch)&&req.method==="GET") {
